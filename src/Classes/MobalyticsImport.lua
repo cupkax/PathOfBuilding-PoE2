@@ -11,6 +11,7 @@
 -- that the character importer uses.
 
 local t_insert = table.insert
+local m_max = math.max
 local dkjson = require "dkjson"
 
 -- Builds live on two routes: the featured pages under /poe-2/builds/, and user pages under
@@ -246,24 +247,44 @@ end
 --- Mobalytics names leveling variants by level band, which is exactly the character level the
 --- loadout should be costed at. "lvl 42-59" -> 59. Most variants are named things like
 --- "Uber Endgame" or "100 Div Budget Setup" instead, so only trust titles that actually say
---- "lvl"/"level" -- reading a level out of anything else sets it from a currency budget.
+--- "lvl"/"level"/"act" -- reading a level out of anything else sets it from a currency budget.
 local function levelFromTitle(title)
 	local lower = title:lower()
-	if not lower:find("lvl", 1, true) and not lower:find("level", 1, true) then
-		return nil
-	end
 	local _, hi = lower:match("(%d+)%s*%-%s*(%d+)")
-	return tonumber(hi) or tonumber(lower:match("(%d+)"))
+	if lower:find("lvl", 1, true) or lower:find("level", 1, true) then
+		return tonumber(hi) or tonumber(lower:match("(%d+)"))
+	end
+	-- Act titles ("1-14/act 1") carry a level band too, but a bare act number is not a level.
+	return lower:match("%f[%a]act%f[%A]") and tonumber(hi) or nil
 end
 
---- gemId keyed by lowercased grantedEffectId, which is exactly what a Mobalytics gemSlug is.
---- PoB indexes gems by display name and by granted-effect object, but not by lowercased id.
+--- Current pages slug gems and runes by display name in kebab case: "Elemental Armament II" is
+--- "elemental-armament-ii", "Lesser Storm Rune" is "lesser-storm-rune".
+local function slugify(name)
+	return (name:lower():gsub("'", ""):gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", ""))
+end
+
+--- gemId keyed by Mobalytics gemSlug. Older pages used the lowercased grantedEffectId, current
+--- ones the slugified display name, so index both.
 function MobalyticsImportClass:GemIndex()
 	if not self.gemIndex then
 		self.gemIndex = { }
 		for gemId, gem in pairs(data.gems) do
 			if gem.grantedEffectId then
 				self.gemIndex[gem.grantedEffectId:lower()] = gemId
+			end
+		end
+		-- A few names are shared ("Lightning Bolt" is also a Breach unique's skill), so walk ids in
+		-- order to make the pick stable; the plain gem's id sorts first in the cases that matter.
+		local gemIds = { }
+		for gemId in pairs(data.gems) do
+			t_insert(gemIds, gemId)
+		end
+		table.sort(gemIds)
+		for _, gemId in ipairs(gemIds) do
+			local name = data.gems[gemId].name
+			if name and not self.gemIndex[slugify(name)] then
+				self.gemIndex[slugify(name)] = gemId
 			end
 		end
 	end
@@ -293,6 +314,16 @@ local function knownRune(name)
 end
 
 function MobalyticsImportClass:RuneName(slug)
+	if not self.runeIndex then
+		self.runeIndex = { }
+		for name in pairs(data.itemMods and data.itemMods.Runes or { }) do
+			self.runeIndex[slugify(name)] = name
+		end
+	end
+	if self.runeIndex[slug] then
+		return self.runeIndex[slug]
+	end
+	-- Older pages used "soulcore-<metadata name>" slugs, which need the fallbacks below.
 	local labels = self.runeLabels or { }
 	-- A name the page stated outright beats anything inferred.
 	local named = knownRune(labels[slug])
@@ -418,13 +449,16 @@ function MobalyticsImportClass:ImportItem(build, entry, slotName)
 		self:Note("item", source.name)
 		return
 	end
-	for _, rune in ipairs(entry.runes or { }) do
-		local name = rune.slug and self:RuneName(rune.slug)
-		if name then
-			item.runes = item.runes or { }
-			t_insert(item.runes, name)
-		elseif rune.slug then
-			self:Note("rune", rune.slug)
+	local runes = entry.runes or { }
+	if #runes > 0 then
+		-- The item text declares no sockets, and PoB drops the runes of an item without them.
+		item.itemSocketCount = m_max(item.itemSocketCount, #item.runes + #runes)
+		for _, rune in ipairs(runes) do
+			local name = rune.slug and self:RuneName(rune.slug)
+			if not name and rune.slug then
+				self:Note("rune", rune.slug)
+			end
+			t_insert(item.runes, name or "None")
 		end
 	end
 	item:BuildAndParseRaw()

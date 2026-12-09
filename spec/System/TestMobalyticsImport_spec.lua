@@ -70,8 +70,8 @@ describe("TestMobalyticsImport", function()
 		-- reused, not left behind as an unexplained "Default".
 		assert.are.equal(2, #build.treeTab.specList)
 		-- Order follows the content-variants widget, which is the order the reader sees.
-		assert.are.equal("lvl 1-14", build.treeTab.specList[1].title)
-		assert.are.equal("lvl 15-23", build.treeTab.specList[2].title)
+		assert.are.equal("1-14/act 1", build.treeTab.specList[1].title)
+		assert.are.equal("15-21/act 2", build.treeTab.specList[2].title)
 	end)
 
 	it("names every set of a loadout so it does not show up as Default", function()
@@ -83,9 +83,9 @@ describe("TestMobalyticsImport", function()
 			return id and sets[id] and sets[id].title
 		end
 		-- SyncLoadouts only groups the four sets into one loadout when their titles match.
-		assert.are.equal("lvl 1-14", titleOf(build.itemsTab.itemSets, build.itemsTab.itemSetOrderList, 1))
-		assert.are.equal("lvl 1-14", titleOf(build.skillsTab.skillSets, build.skillsTab.skillSetOrderList, 1))
-		assert.are.equal("lvl 1-14", titleOf(build.configTab.configSets, build.configTab.configSetOrderList, 1))
+		assert.are.equal("1-14/act 1", titleOf(build.itemsTab.itemSets, build.itemsTab.itemSetOrderList, 1))
+		assert.are.equal("1-14/act 1", titleOf(build.skillsTab.skillSets, build.skillsTab.skillSetOrderList, 1))
+		assert.are.equal("1-14/act 1", titleOf(build.configTab.configSets, build.configTab.configSetOrderList, 1))
 	end)
 
 	it("keeps braces in a variant title from hijacking the loadout list", function()
@@ -132,31 +132,43 @@ describe("TestMobalyticsImport", function()
 			local item = slot and slot.selItemId ~= 0 and build.itemsTab.items[slot.selItemId]
 			return item and item.baseName
 		end
-		-- Values are from the final ("lvl 15-23") variant, which is the one left active.
+		-- Values are from the final ("15-21/act 2") variant, which is the one left active.
 		assert.are.equal("Recurve Bow", baseInSlot("Weapon 1"))
 		assert.are.equal("Broadhead Quiver", baseInSlot("Weapon 2"))
 		assert.are.equal("Felt Cap", baseInSlot("Helmet"))
 		assert.are.equal("Lapis Amulet", baseInSlot("Amulet"))
-		assert.are.equal("Sapphire Charm", baseInSlot("Charm 1"))
+		assert.are.equal("Thawing Charm", baseInSlot("Charm 1"))
+
+		-- Item text carries no sockets, and PoB drops the runes of an item without them.
+		local bow = build.itemsTab.items[build.itemsTab.slots["Weapon 1"].selItemId]
+		assert.are.same({ "Lesser Storm Rune", "Lesser Glacial Rune" }, bow.runes)
 	end)
 
 	it("imports skill gems as socket groups with their supports", function()
 		local doc = assert(importer:ExtractDocument(fixtureHtml()))
 		importer:ImportDocument(build, doc)
 
-		assert.are.equal(7, #build.skillsTab.socketGroupList)
+		assert.are.equal(6, #build.skillsTab.socketGroupList)
 
-		local lightningArrow
+		local iceShot
 		for _, group in ipairs(build.skillsTab.socketGroupList) do
 			local first = group.gemList[1]
-			if first and first.gemId == data.gemForBaseName["lightning arrow"] then
-				lightningArrow = group
+			if first and first.gemId == data.gemForBaseName["ice shot"] then
+				iceShot = group
 			end
 		end
-		assert.is_not_nil(lightningArrow)
-		-- Lightning Arrow carries two supports in this variant.
-		assert.are.equal(3, #lightningArrow.gemList)
-		assert.is_true(lightningArrow.gemList[2].support)
+		assert.is_not_nil(iceShot)
+		-- Ice Shot carries two supports in this variant.
+		assert.are.equal(3, #iceShot.gemList)
+		assert.is_true(iceShot.gemList[2].support)
+	end)
+
+	it("still resolves the gem slugs older pages used", function()
+		-- Pages cached before Mobalytics switched to display-name slugs used grantedEffectId.
+		local index = importer:GemIndex()
+		assert.is_not_nil(index["ice-shot"])
+		assert.are.equal(index["ice-shot"], index["iceshotplayer"])
+		assert.are.equal(index["elemental-armament-ii"], index["supportelementalarmamentplayertwo"])
 	end)
 
 	it("takes rune names from the page rather than guessing them", function()
@@ -197,7 +209,7 @@ describe("TestMobalyticsImport", function()
 	it("sets character level from the variant's level band", function()
 		local doc = assert(importer:ExtractDocument(fixtureHtml()))
 		importer:ImportDocument(build, doc)
-		-- "lvl 15-23" is imported last.
-		assert.are.equal(23, build.characterLevel)
+		-- "15-21/act 2" is imported last.
+		assert.are.equal(21, build.characterLevel)
 	end)
 end)
